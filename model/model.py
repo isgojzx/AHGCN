@@ -1,14 +1,11 @@
 import math
 from typing import Dict, List, Optional, Tuple
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchvision.ops import roi_align
 
-
 EdgeType = Tuple[str, str, str]
-
 
 class AdaptiveHeteroLayer(nn.Module):
     def __init__(
@@ -22,16 +19,13 @@ class AdaptiveHeteroLayer(nn.Module):
         project_input: bool = True,
     ) -> None:
         super().__init__()
-
         if not 0.0 < edge_keep_ratio <= 1.0:
             raise ValueError(
                 f"edge_keep_ratio must be in (0, 1], got {edge_keep_ratio}"
             )
-
         self.hidden_dim = hidden_dim
         self.adaptive_edges = adaptive_edges
         self.edge_types = edge_types
-
         self.select_edge_types: List[EdgeType] = list(select_edge_types or [])
         self.edge_keep_ratio = edge_keep_ratio
         for edge_type in self.select_edge_types:
@@ -45,11 +39,9 @@ class AdaptiveHeteroLayer(nn.Module):
             raise ValueError(
                 "Edge selection relies on candidate weights, so a layer with adaptive_edges=False cannot do it."
             )
-
         self.relation_keys = {
             edge_type: "__".join(edge_type) for edge_type in edge_types
         }
-
         self.project_input = project_input
         if self.project_input:
             self.node_proj = nn.ModuleDict({
@@ -63,31 +55,24 @@ class AdaptiveHeteroLayer(nn.Module):
                         f"When project_input=False, the input dimension of {node_type} must equal "
                         f"hidden_dim={hidden_dim}, got {in_dim}."
                     )
-
         self.msg_proj = nn.ModuleDict({
             self.relation_keys[edge_type]: nn.Linear(
                 hidden_dim, hidden_dim, bias=False
             )
             for edge_type in edge_types
         })
-
         self.norms = nn.ModuleDict({
             node_type: nn.LayerNorm(hidden_dim)
             for node_type in in_dims
         })
-
         if self.adaptive_edges:
             self.same_scale_edge = nn.ModuleDict()
-
             self.cross_query = nn.ModuleDict()
             self.cross_key = nn.ModuleDict()
-
             self.update_rate = nn.ParameterDict()
-
             for edge_type in edge_types:
                 key = self.relation_keys[edge_type]
                 src_type, _, dst_type = edge_type
-
                 if src_type == dst_type:
                     self.same_scale_edge[key] = nn.Linear(
                         hidden_dim, 1, bias=True
@@ -99,7 +84,6 @@ class AdaptiveHeteroLayer(nn.Module):
                     self.cross_key[key] = nn.Linear(
                         hidden_dim, hidden_dim, bias=False
                     )
-
                 self.update_rate[key] = nn.Parameter(torch.tensor(0.0))
 
     @torch.no_grad()
@@ -109,16 +93,12 @@ class AdaptiveHeteroLayer(nn.Module):
         pair_index: torch.Tensor,
         num_graphs: int,
     ) -> torch.Tensor:
-
         num_edges = candidate_weights.numel() // num_graphs
         num_pairs = pair_index.size(1)
         scores = candidate_weights.detach().reshape(num_graphs, num_edges)
-
         pair_scores = 0.5 * (scores[:, pair_index[0]] + scores[:, pair_index[1]])
-
         num_keep = max(1, math.ceil(self.edge_keep_ratio * num_pairs - 1e-8))
         top_index = pair_scores.topk(num_keep, dim=1).indices
-
         keep_pairs = torch.zeros_like(pair_scores).scatter_(1, top_index, 1.0) > 0
         keep_mask = torch.zeros(
             num_graphs, num_edges, dtype=torch.bool, device=scores.device
@@ -135,7 +115,6 @@ class AdaptiveHeteroLayer(nn.Module):
         num_graphs: Optional[int] = None,
         edge_pair_dict: Optional[Dict[EdgeType, torch.Tensor]] = None,
     ) -> Tuple[Dict[str, torch.Tensor], Dict[EdgeType, torch.Tensor]]:
-
         if self.project_input:
             h_dict = {
                 node_type: self.node_proj[node_type](features)
@@ -143,24 +122,18 @@ class AdaptiveHeteroLayer(nn.Module):
             }
         else:
             h_dict = dict(x_dict)
-
         edge_weight_dict: Dict[EdgeType, torch.Tensor] = {}
-
         keep_mask_dict: Dict[EdgeType, torch.Tensor] = {}
-
         for edge_type, edge_index in edge_index_dict.items():
             src_type, _, dst_type = edge_type
             src_idx, dst_idx = edge_index
             relation_key = self.relation_keys[edge_type]
-
             if not self.adaptive_edges:
                 weights = h_dict[src_type].new_ones(edge_index.size(1))
                 edge_weight_dict[edge_type] = weights
                 continue
-
             src_features = h_dict[src_type][src_idx]
             dst_features = h_dict[dst_type][dst_idx]
-
             if prev_edge_weight_dict is None:
                 prev_weights = src_features.new_ones(edge_index.size(1))
             else:
@@ -168,7 +141,6 @@ class AdaptiveHeteroLayer(nn.Module):
 
             if src_type == dst_type:
                 pair_features = src_features * dst_features
-
                 logits = self.same_scale_edge[relation_key](
                     pair_features
                 ).squeeze(-1)
@@ -176,13 +148,10 @@ class AdaptiveHeteroLayer(nn.Module):
             else:
                 query = self.cross_query[relation_key](dst_features)
                 key_features = self.cross_key[relation_key](src_features)
-
                 attention_score = (
                     query * key_features
                 ).sum(dim=-1) / math.sqrt(self.hidden_dim)
-
                 candidate_weights = torch.sigmoid(attention_score)
-
             if edge_type in self.select_edge_types and self.edge_keep_ratio < 1.0:
                 if num_graphs is None or edge_pair_dict is None:
                     raise ValueError("Edge selection requires num_graphs and edge_pair_dict.")
@@ -193,41 +162,32 @@ class AdaptiveHeteroLayer(nn.Module):
                     edge_pair_dict[edge_type],
                     num_graphs,
                 )
-
             eta = torch.sigmoid(self.update_rate[relation_key])
             weights = (
                 (1.0 - eta) * prev_weights
                 + eta * candidate_weights
             )
             edge_weight_dict[edge_type] = weights
-
         agg_dict = {
             node_type: torch.zeros_like(features)
             for node_type, features in h_dict.items()
         }
-
         for edge_type, edge_index in edge_index_dict.items():
             src_type, _, dst_type = edge_type
             src_idx, dst_idx = edge_index
             relation_key = self.relation_keys[edge_type]
-
             weights = edge_weight_dict[edge_type]
-
             keep_mask = keep_mask_dict.get(edge_type)
             if keep_mask is not None:
                 keep_mask = keep_mask.to(weights.dtype)
                 weights = weights * keep_mask
-
             transformed_src = self.msg_proj[relation_key](h_dict[src_type])
             messages = transformed_src[src_idx] * weights.unsqueeze(-1)
-
             num_dst_nodes = h_dict[dst_type].size(0)
-
             message_sum = h_dict[dst_type].new_zeros(
                 (num_dst_nodes, self.hidden_dim)
             )
             message_sum = message_sum.index_add(0, dst_idx, messages)
-
             if keep_mask is None:
                 edge_count = h_dict[dst_type].new_ones((dst_idx.numel(), 1))
             else:
@@ -235,21 +195,16 @@ class AdaptiveHeteroLayer(nn.Module):
             degree = h_dict[dst_type].new_zeros((num_dst_nodes, 1))
             degree = degree.index_add(0, dst_idx, edge_count)
             relation_message = message_sum / degree.clamp_min(1.0)
-
             agg_dict[dst_type] = agg_dict[dst_type] + relation_message
-
         out_dict: Dict[str, torch.Tensor] = {}
         for node_type, node_features in h_dict.items():
             updated = self.norms[node_type](
                 node_features + agg_dict[node_type]
             )
             out_dict[node_type] = F.relu(updated)
-
         return out_dict, edge_weight_dict
 
-
 class MicroExpressionModel(nn.Module):
-
     def __init__(
         self,
         num_classes: int,
@@ -260,21 +215,17 @@ class MicroExpressionModel(nn.Module):
         edge_keep_ratio: float = 0.8,
         num_hetero_layers: int = 3,
     ) -> None:
-
         super().__init__()
-
         if num_hetero_layers < 1:
             raise ValueError(
                 f"num_hetero_layers must be at least 1, got {num_hetero_layers}"
             )
-
         self.sequence_length = sequence_length
         self.c_img = c_img
         self.c_flow = c_flow
         self.hidden_dim = hidden_dim
         self.edge_keep_ratio = edge_keep_ratio
         self.num_hetero_layers = num_hetero_layers
-
         self.global_cnn = nn.Sequential(
             nn.Conv2d(c_img + c_flow, 32, kernel_size=3, padding=1),
             nn.ReLU(inplace=True),
@@ -287,7 +238,6 @@ class MicroExpressionModel(nn.Module):
             nn.AdaptiveAvgPool2d((1, 1)),
         )
         self.global_dim = 128
-
         self.roi_size = (24, 24)
         self.region_cnn = nn.Sequential(
             nn.Conv2d(c_img + c_flow, 32, kernel_size=3, padding=1),
@@ -298,9 +248,7 @@ class MicroExpressionModel(nn.Module):
             nn.AdaptiveAvgPool2d((1, 1)),
         )
         self.region_dim = 64
-
         self.landmark_dim = c_img + c_flow
-
         self.edge_types: List[EdgeType] = [
             ("landmark", "semantic", "landmark"),
             ("region", "semantic", "region"),
@@ -309,9 +257,7 @@ class MicroExpressionModel(nn.Module):
             ("region", "linked_to", "global"),
             ("global", "linked_to", "region"),
         ]
-
         select_edge_types = [("landmark", "semantic", "landmark")]
-
         self.hetero_layers = nn.ModuleList()
         for layer_idx in range(self.num_hetero_layers):
             if layer_idx == 0:
@@ -326,7 +272,6 @@ class MicroExpressionModel(nn.Module):
                     "region": self.hidden_dim,
                     "global": self.hidden_dim,
                 }
-
             self.hetero_layers.append(
                 AdaptiveHeteroLayer(
                     in_dims=layer_in_dims,
@@ -338,9 +283,7 @@ class MicroExpressionModel(nn.Module):
                     project_input=(layer_idx == 0),
                 )
             )
-
         self.fused_dim = self.hidden_dim * 3
-
         self.lstm = nn.LSTM(
             input_size=self.fused_dim,
             hidden_size=256,
@@ -348,11 +291,9 @@ class MicroExpressionModel(nn.Module):
             batch_first=True,
             bidirectional=True,
         )
-
         self.classifier = nn.Linear(512, num_classes)
-
         self._build_base_graph_edges()
-
+        
     def _build_base_graph_edges(self) -> None:
         self.regions_idx = [
             list(range(0, 17)),
@@ -363,21 +304,17 @@ class MicroExpressionModel(nn.Module):
             list(range(42, 48)),
             list(range(48, 68)),
         ]
-
         lmk_sem_edges = []
         for region in self.regions_idx:
             for idx in range(len(region) - 1):
                 u, v = region[idx], region[idx + 1]
                 lmk_sem_edges.extend([[u, v], [v, u]])
-
         cross_links = [(21, 22), (39, 42), (31, 48), (35, 54), (41, 67)]
         for u, v in cross_links:
             lmk_sem_edges.extend([[u, v], [v, u]])
-
         base_lmk_sem = torch.tensor(
             lmk_sem_edges, dtype=torch.long
         ).t().contiguous()
-
         pair_slots: Dict[Tuple[int, int], List[int]] = {}
         for edge_id, (u, v) in enumerate(lmk_sem_edges):
             pair_slots.setdefault((min(u, v), max(u, v)), []).append(edge_id)
@@ -387,30 +324,24 @@ class MicroExpressionModel(nn.Module):
         lmk_sem_pairs = torch.tensor(
             list(pair_slots.values()), dtype=torch.long
         ).t().contiguous()
-
         reg_links = [(1, 4), (2, 5), (4, 3), (5, 3), (3, 6), (6, 0)]
-
         reg_sem_edges = []
         for u, v in reg_links:
             reg_sem_edges.extend([[u, v], [v, u]])
-
         base_reg_sem = torch.tensor(
             reg_sem_edges, dtype=torch.long
         ).t().contiguous()
-
         l2r_edges, r2l_edges = [], []
         for region_idx, region in enumerate(self.regions_idx):
             for landmark_idx in region:
                 l2r_edges.append([landmark_idx, region_idx])
                 r2l_edges.append([region_idx, landmark_idx])
-
         base_l2r = torch.tensor(
             l2r_edges, dtype=torch.long
         ).t().contiguous()
         base_r2l = torch.tensor(
             r2l_edges, dtype=torch.long
         ).t().contiguous()
-
         base_r2g = torch.tensor(
             [[region_idx, 0] for region_idx in range(7)],
             dtype=torch.long,
@@ -419,7 +350,6 @@ class MicroExpressionModel(nn.Module):
             [[0, region_idx] for region_idx in range(7)],
             dtype=torch.long,
         ).t().contiguous()
-
         self.register_buffer("base_lmk_sem", base_lmk_sem)
         self.register_buffer("lmk_sem_pairs", lmk_sem_pairs, persistent=False)
         self.register_buffer("base_reg_sem", base_reg_sem)
@@ -437,7 +367,6 @@ class MicroExpressionModel(nn.Module):
     ) -> torch.Tensor:
         num_edges = base_edge_index.size(1)
         batched_edge_index = base_edge_index.repeat(1, batch_size)
-
         src_offsets = (
             torch.arange(batch_size, device=base_edge_index.device)
             .repeat_interleave(num_edges)
@@ -448,7 +377,6 @@ class MicroExpressionModel(nn.Module):
             .repeat_interleave(num_edges)
             * num_dst_nodes
         )
-
         batched_edge_index = batched_edge_index.clone()
         batched_edge_index[0] += src_offsets
         batched_edge_index[1] += dst_offsets
@@ -477,13 +405,12 @@ class MicroExpressionModel(nn.Module):
                 self.base_g2r, 1, 7, num_graphs
             ),
         }
-
+        
     @staticmethod
     def _sample_landmark_features(
         fused_imgs: torch.Tensor,
         landmarks: torch.Tensor,
     ) -> torch.Tensor:
-
         grid = (landmarks * 2.0 - 1.0).to(fused_imgs.dtype).unsqueeze(2)
         sampled = F.grid_sample(
             fused_imgs,
@@ -506,25 +433,19 @@ class MicroExpressionModel(nn.Module):
         num_frames = fused_imgs.size(0)
         device = fused_imgs.device
         dtype = fused_imgs.dtype
-
         rois = []
         scale = landmarks.new_tensor([image_width, image_height])
-
         for frame_idx in range(num_frames):
             frame_landmarks = landmarks[frame_idx] * scale
-
             for region_indices in self.regions_idx:
                 region_index_tensor = torch.tensor(
                     region_indices, device=device, dtype=torch.long
                 )
                 points = frame_landmarks[region_index_tensor]
-
                 x1 = (points[:, 0].min() - 2.0).clamp(0, image_width - 1)
                 y1 = (points[:, 1].min() - 2.0).clamp(0, image_height - 1)
                 x2 = (points[:, 0].max() + 2.0).clamp(0, image_width)
                 y2 = (points[:, 1].max() + 2.0).clamp(0, image_height)
-
-
                 x2 = torch.minimum(
                     torch.maximum(x2, x1 + 1.0),
                     x2.new_tensor(float(image_width)),
@@ -533,14 +454,11 @@ class MicroExpressionModel(nn.Module):
                     torch.maximum(y2, y1 + 1.0),
                     y2.new_tensor(float(image_height)),
                 )
-
                 batch_index = torch.tensor(
                     float(frame_idx), device=device, dtype=dtype
                 )
                 rois.append(torch.stack([batch_index, x1, y1, x2, y2]))
-
         rois_tensor = torch.stack(rois, dim=0)
-
         region_patches = roi_align(
             fused_imgs,
             rois_tensor,
@@ -556,7 +474,6 @@ class MicroExpressionModel(nn.Module):
         landmarks: torch.Tensor,
         flows: torch.Tensor,
     ) -> torch.Tensor:
-
         if images.ndim != 5:
             raise ValueError(
                 f"images must be [B,T,C,H,W], got shape {tuple(images.shape)}"
@@ -570,10 +487,8 @@ class MicroExpressionModel(nn.Module):
             raise ValueError(
                 f"flows must be [B,T,C,H,W], got shape {tuple(flows.shape)}"
             )
-
         batch_size, image_time, image_channels, height, width = images.shape
         flow_batch, flow_time, flow_channels, flow_height, flow_width = flows.shape
-
         if batch_size != flow_batch or batch_size != landmarks.size(0):
             raise ValueError("images, landmarks and flows must have the same batch size.")
         if image_time < flow_time or landmarks.size(1) < flow_time:
@@ -587,28 +502,17 @@ class MicroExpressionModel(nn.Module):
                 f"c_flow={self.c_flow}. Make sure "
                 "MicroExpressionModel(c_img=..., c_flow=...) matches the data."
             )
-
-
         images = images[:, -flow_time:]
         landmarks = landmarks[:, -flow_time:]
-
         num_graphs = batch_size * flow_time
-
-
         fused_imgs = torch.cat([images, flows], dim=2).reshape(
             num_graphs, image_channels + flow_channels, height, width
         )
-
-
         global_features = self.global_cnn(fused_imgs).flatten(start_dim=1)
-
-
         landmarks_flat = landmarks.reshape(num_graphs, 68, 2)
         landmark_features = self._sample_landmark_features(
             fused_imgs, landmarks_flat
         )
-
-
         region_features = self._extract_region_features(
             fused_imgs,
             landmarks_flat,
@@ -618,21 +522,15 @@ class MicroExpressionModel(nn.Module):
         region_features = region_features.reshape(
             num_graphs * 7, self.region_dim
         )
-
-
         x_dict = {
             "landmark": landmark_features,
             "region": region_features,
             "global": global_features,
         }
         edge_index_dict = self._build_batched_edge_index_dict(num_graphs)
-
-
         edge_pair_dict = {
             ("landmark", "semantic", "landmark"): self.lmk_sem_pairs,
         }
-
-
         out_dict = x_dict
         edge_weight_dict: Optional[Dict[EdgeType, torch.Tensor]] = None
         for hetero_layer in self.hetero_layers:
@@ -643,8 +541,6 @@ class MicroExpressionModel(nn.Module):
                 num_graphs=num_graphs,
                 edge_pair_dict=edge_pair_dict,
             )
-
-
         out_landmark = out_dict["landmark"].reshape(
             num_graphs, 68, self.hidden_dim
         )
@@ -654,55 +550,38 @@ class MicroExpressionModel(nn.Module):
         out_global = out_dict["global"].reshape(
             num_graphs, self.hidden_dim
         )
-
-
         pooled_landmark = out_landmark.mean(dim=1)
         pooled_region = out_region.mean(dim=1)
-
         fused_features = torch.cat(
             [pooled_landmark, pooled_region, out_global], dim=1
         )
         fused_features = fused_features.reshape(
             batch_size, flow_time, self.fused_dim
         )
-
-
         _, (hidden_state, _) = self.lstm(fused_features)
         final_hidden = torch.cat(
             [hidden_state[-2], hidden_state[-1]], dim=1
         )
-
-
         logits = self.classifier(final_hidden)
         return logits
-
-
+        
 if __name__ == "__main__":
-
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
     model = MicroExpressionModel(
         num_classes=3,
         sequence_length=4,
         c_img=3,
         c_flow=2,
     ).to(device)
-
     assert hasattr(model.hetero_layers[0], "node_proj")
     assert all(not hasattr(layer, "node_proj") for layer in model.hetero_layers[1:])
     print("Input projection only in layer 1 (as in the paper): OK")
-
     batch_size, time_steps, height, width = 2, 4, 64, 64
     images = torch.randn(batch_size, time_steps, 3, height, width, device=device)
     flows = torch.randn(batch_size, time_steps, 2, height, width, device=device)
-
-
     landmarks = torch.rand(batch_size, time_steps, 68, 2, device=device) * 0.8 + 0.1
-
     logits = model(images, landmarks, flows)
     print("Logits shape:", tuple(logits.shape))
-
-
     probe_size = 16
     probe = torch.randn(2, model.landmark_dim, probe_size, probe_size, device=device)
     probe_x = torch.randint(0, probe_size, (2, 68), device=device)
@@ -718,7 +597,6 @@ if __name__ == "__main__":
             sampled[frame_idx * 68:(frame_idx + 1) * 68], expected, atol=1e-4
         )
     print("Landmark point sampling (RGB + flow at the keypoint): OK")
-
     pairs = model.lmk_sem_pairs
     num_pairs, num_edges = pairs.size(1), model.base_lmk_sem.size(1)
     num_graphs = 3
@@ -743,7 +621,6 @@ if __name__ == "__main__":
         f"Edge selection (all {len(model.hetero_layers)} layers): "
         f"keep {expected_pairs}/{num_pairs} edges per frame, OK"
     )
-
     loss = logits.sum()
     loss.backward()
     print("Backward pass: OK")
