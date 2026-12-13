@@ -14,12 +14,9 @@ import re
 from pathlib import Path
 from collections import defaultdict
 from functools import lru_cache
-
 SHOW_PROGRESS = False
-
 _console_handler = logging.StreamHandler()
 _console_handler.setLevel(logging.ERROR)
-
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -105,7 +102,6 @@ def initialize_detectors():
     except Exception as e:
         logger.error(f"Failed to initialize detectors: {str(e)}")
         raise
-
 try:
     predictor, detector, face_cascade = initialize_detectors()
 except Exception as e:
@@ -115,7 +111,6 @@ except Exception as e:
 def analyze_class_distribution():
     logger.info("Analyzing class distribution...")
     df = pd.read_excel(coding_excel)
-
     emotion_counts = {}
     sequence_info = defaultdict(list)
     valid_sequences = 0
@@ -126,11 +121,9 @@ def analyze_class_distribution():
         if emotion in ['', 'nan', 'none']:
             invalid_sequences += 1
             continue
-
         try:
             subject = str(int(float(row['Subject']))).zfill(3)
             filename = str(row['Filename']).strip()
-
             onset_value = str(row['Onset Frame']).strip()
             apex_value = str(row['Apex Frame']).strip()
             offset_value = str(row['Offset Frame']).strip()
@@ -138,7 +131,6 @@ def analyze_class_distribution():
             if any(val in ['/', '', 'NaN', 'nan', None] for val in [onset_value, apex_value, offset_value]):
                 invalid_sequences += 1
                 continue
-
             onset = int(float(onset_value)) - 1
             apex = int(float(apex_value)) - 1
             offset = int(float(offset_value)) - 1
@@ -146,15 +138,12 @@ def analyze_class_distribution():
             if onset < 0 or apex < 0 or offset < 0 or not (onset <= apex <= offset):
                 invalid_sequences += 1
                 continue
-
         except (ValueError, TypeError):
             invalid_sequences += 1
             continue
-
         if emotion not in emotion_counts:
             emotion_counts[emotion] = 0
         emotion_counts[emotion] += 1
-
         sequence_info[emotion].append({
             'subject': subject,
             'filename': filename,
@@ -163,24 +152,18 @@ def analyze_class_distribution():
             'offset': offset
         })
         valid_sequences += 1
-
     sorted_emotions = sorted(emotion_counts.items(), key=lambda x: x[1])
     logger.info(f"Valid sequences: {valid_sequences}, invalid/skipped: {invalid_sequences}")
-
     for emotion, count in sorted_emotions:
         logger.info(f"{emotion}: {count} sequences")
-
     excluded_classes = [emotion for emotion, _ in sorted_emotions[:3]]
     valid_classes = [emotion for emotion, _ in sorted_emotions[3:]]
-
     logger.info(f"Excluded classes: {excluded_classes}")
     logger.info(f"Retained classes: {valid_classes}")
-
     config['CLASSES']['excluded_classes'] = ','.join(excluded_classes)
     config['CLASSES']['valid_classes'] = ','.join(valid_classes)
     with open('config.ini', 'w') as f:
         config.write(f)
-
     return valid_classes, sequence_info
 
 def detect_largest_face(gray):
@@ -194,7 +177,6 @@ def get_crop_box(sequence_path):
     names = sorted([f for f in os.listdir(sequence_path) if f.lower().endswith('.jpg')], key=get_frame_num)
     if not names:
         return None
-
     probe = sorted(set(np.linspace(0, len(names) - 1, num=min(5, len(names))).astype(int).tolist()))
     for idx in probe:
         gray = cv2.imread(os.path.join(sequence_path, names[idx]), cv2.IMREAD_GRAYSCALE)
@@ -203,7 +185,6 @@ def get_crop_box(sequence_path):
         face = detect_largest_face(gray)
         if face is None:
             continue
-
         h, w = gray.shape
         cx = (face.left() + face.right()) / 2.0
         cy = (face.top() + face.bottom()) / 2.0
@@ -212,7 +193,6 @@ def get_crop_box(sequence_path):
         x0 = int(round(min(max(cx - side / 2.0, 0), w - side)))
         y0 = int(round(min(max(cy - side / 2.0, 0), h - side)))
         return x0, y0, side
-
     logger.warning(f"No face detected in the probed frames of {sequence_path}")
     return None
 
@@ -276,7 +256,6 @@ def preprocess_all_images():
     logger.info("Preprocessing all raw images...")
     df = pd.read_excel(coding_excel)
     valid_classes = config['CLASSES']['valid_classes'].split(',')
-
     for _, row in tqdm(df.iterrows(), total=df.shape[0], desc="Preprocessing raw images", disable=not SHOW_PROGRESS):
         emotion = str(row['Estimated Emotion']).strip().lower()
         if emotion not in valid_classes:
@@ -285,26 +264,21 @@ def preprocess_all_images():
             subject = str(int(float(row['Subject']))).zfill(3)
         except Exception:
             continue
-
         filename = str(row['Filename']).strip()
         sequence_path = os.path.join(raw_data_dir, f"{subject}", filename)
         if not os.path.exists(sequence_path):
             continue
-
         box = get_crop_box(sequence_path)
         if box is None:
             logger.warning(f"{sequence_path}: no face found, sequence skipped")
             continue
-
         subject_landmarks_dir = os.path.join(landmarks_dir, f"{subject}", filename)
         subject_optical_flow_dir = os.path.join(optical_flow_dir, f"{subject}", filename)
         makedir(subject_landmarks_dir)
         makedir(subject_optical_flow_dir)
-
         raw_frames = [f for f in os.listdir(sequence_path) if f.lower().endswith('.jpg')]
         frames = sorted(raw_frames, key=get_frame_num)
         frame_ids = [name.replace('.jpg', '') for name in frames]
-
         landmarks_files = [os.path.join(subject_landmarks_dir, f"{fid}.json") for fid in frame_ids]
         if not all(os.path.exists(p) for p in landmarks_files):
             per_frame = [extract_face_landmarks(os.path.join(sequence_path, name), box) for name in frames]
@@ -316,7 +290,6 @@ def preprocess_all_images():
                 if lm is not None:
                     with open(path, 'w') as f:
                         json.dump({"landmarks": lm}, f)
-
         for i in range(1, len(frames)):
             optical_flow_file = os.path.join(subject_optical_flow_dir, f"{frame_ids[i]}.npz")
             if not os.path.exists(optical_flow_file):
@@ -344,14 +317,11 @@ def select_sequence_start(onset, apex, offset, total_frames, sequence_length, lo
             max_offset = min(sequence_length // 4, onset - ideal_start, ideal_start + sequence_length - offset - 1)
             if max_offset > 0:
                 ideal_start += random.randint(-max_offset, max_offset)
-
     return max(0, min(ideal_start, total_frames - sequence_length))
 
 def create_and_save_sequence_samples(sequence_info, valid_classes):
-
     logger.info("Creating standardized sequence samples and saving them to the pool...")
     all_sequence_records = []
-
     for emotion in valid_classes:
         emotion_dir = os.path.join(sequences_dir, emotion)
         makedir(emotion_dir)
@@ -370,11 +340,9 @@ def create_and_save_sequence_samples(sequence_info, valid_classes):
                 logger.warning(f"{emotion}: fewer than {SEQUENCE_LENGTH} frames, skipping {sequence_path} ({len(frames)} frames)")
                 continue
             usable.append((seq, sequence_path, frames))
-
         if not usable:
             logger.warning(f"{emotion}: no usable sequences, skipping this class")
             continue
-
         num_sequences = len(usable)
         per_subject_count = defaultdict(int)
         for seq, _, _ in usable:
@@ -383,25 +351,20 @@ def create_and_save_sequence_samples(sequence_info, valid_classes):
         extra_loops = max(0, int(np.ceil(MIN_SEQUENCES / worst_train_count)) - 1)
         logger.info(f"{emotion}: {num_sequences} usable original sequences, {worst_train_count} original training sequences in the worst fold, "
                     f"1 round of original samples + {extra_loops} rounds of resampled samples")
-
         written_paths = {}
-
         for loop in range(extra_loops + 1):
             is_resampled = loop > 0
             for seq, sequence_path, frames in usable:
                 subject = seq['subject']
                 filename = seq['filename']
-
                 start_idx = select_sequence_start(seq['onset'], seq['apex'], seq['offset'],
                                                   len(frames), SEQUENCE_LENGTH, loop)
                 selected_frames = frames[start_idx:start_idx + SEQUENCE_LENGTH]
                 if len(selected_frames) != SEQUENCE_LENGTH:
                     continue
-
                 sequence_id = f"{subject}_{filename}_loop{loop}_start{start_idx}"
                 cache_key = (subject, filename, start_idx)
                 frames_path = written_paths.get(cache_key)
-
                 if frames_path is None:
                     frames_path = os.path.join(emotion_dir, f"{sequence_id}_frames.npy")
                     if not os.path.exists(frames_path):
@@ -417,13 +380,11 @@ def create_and_save_sequence_samples(sequence_info, valid_classes):
                             continue
                         np.save(frames_path, np.array(sequence_data))
                     written_paths[cache_key] = frames_path
-
                 frame_info = [{
                     'subject': subject,
                     'filename': filename,
                     'frame_id': frame_name.replace('.jpg', '')
                 } for frame_name in selected_frames]
-
                 all_sequence_records.append({
                     'seq_id': sequence_id,
                     'subject': subject,
@@ -434,7 +395,6 @@ def create_and_save_sequence_samples(sequence_info, valid_classes):
                     'loop': loop,
                     'is_resampled': is_resampled
                 })
-
     n_orig = sum(1 for r in all_sequence_records if not r['is_resampled'])
     n_resampled = len(all_sequence_records) - n_orig
     logger.info(f"Sample pool generated: {n_orig} original samples, {n_resampled} resampled samples "
