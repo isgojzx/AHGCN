@@ -152,14 +152,14 @@ def main():
     macro_acc = float(np.mean([r['test_accuracy'] for r in loso_results]))
     all_true = np.concatenate([np.asarray(r['labels']) for r in loso_results])
     all_pred = np.concatenate([np.asarray(r['predictions']) for r in loso_results])
-    uf1 = float(f1_score(all_true, all_pred, labels=list(range(num_classes)),
+    f1 = float(f1_score(all_true, all_pred, labels=list(range(num_classes)),
                          average='macro', zero_division=0))
     os.makedirs(run_dir, exist_ok=True)
     results_path = os.path.join(run_dir, 'results.json')
     with open(results_path, 'w') as f:
         json.dump({
-            'macro_acc': macro_acc,
-            'uf1': uf1,
+            'acc': acc,
+            'f1': f1,
         }, f, indent=4)
     print(f"\n all complete")
 
