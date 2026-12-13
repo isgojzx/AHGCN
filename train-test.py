@@ -149,7 +149,7 @@ def main():
         if res:
             loso_results.append(res)
     num_classes = len(config['CLASSES']['valid_classes'].split(','))
-    macro_acc = float(np.mean([r['test_accuracy'] for r in loso_results]))
+    acc = float(np.mean([r['test_accuracy'] for r in loso_results]))
     all_true = np.concatenate([np.asarray(r['labels']) for r in loso_results])
     all_pred = np.concatenate([np.asarray(r['predictions']) for r in loso_results])
     f1 = float(f1_score(all_true, all_pred, labels=list(range(num_classes)),
